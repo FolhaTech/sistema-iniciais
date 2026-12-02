@@ -44,6 +44,11 @@ app.config["SESSION_COOKIE_SECURE"] = os.environ.get("APP_ENV") == "production"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
+# O Vercel recusa envios com mais de 4,5 MB (413 FUNCTION_PAYLOAD_TOO_LARGE) antes
+# de o app receber qualquer coisa; 4,3 MB deixa folga para o restante do formulário.
+# Fora do Vercel (local, Render, Docker) não há esse limite.
+LIMITE_UPLOAD_MB = 4.3 if os.environ.get("VERCEL") else 0
+
 # Em hospedagem serverless (Vercel seta a variavel VERCEL=1 automaticamente)
 # o disco onde o codigo foi implantado e SOMENTE LEITURA -- so /tmp aceita
 # escrita, e e efemero (some a qualquer momento; nunca usar pra guardar
@@ -125,6 +130,16 @@ UPLOAD_PAGE = """
 </main>
 <script>
 const EXT_OK = ['.pdf', '.png', '.jpg', '.jpeg', '.xlsx', '.docx'];
+// Limite de envio da hospedagem (Vercel recusa corpo > 4,5 MB com erro 413). 0 = sem limite.
+const LIMITE_UPLOAD_MB = {{ limite_upload_mb }};
+function totalMB(lista){
+  return Array.from(lista).reduce(function(soma, f){ return soma + f.size; }, 0) / 1048576;
+}
+function avisoTamanho(){
+  return 'A pasta tem ' + totalMB(document.getElementById('pasta').files).toFixed(1) + ' MB e este site aceita no máximo ' +
+    LIMITE_UPLOAD_MB.toFixed(1) + ' MB por envio (limite da hospedagem). Para esta cliente, use a opção "Selecionar pasta do SharePoint" ' +
+    '(sem limite de tamanho) ou retire da pasta os arquivos que não são necessários e tente de novo.';
+}
 document.getElementById('pasta').addEventListener('change', function(e){
   const files = Array.from(e.target.files).filter(f => EXT_OK.some(ext => f.name.toLowerCase().endsWith(ext)));
   const div = document.getElementById('lista');
@@ -132,7 +147,10 @@ document.getElementById('pasta').addEventListener('change', function(e){
     div.innerHTML = '<em>Nenhum PDF/PNG/JPG/XLSX/DOCX encontrado nessa pasta.</em>';
     return;
   }
-  div.innerHTML = '<strong>' + files.length + ' documento(s) encontrado(s):</strong><br>' +
+  const mb = totalMB(e.target.files);
+  const excedeu = LIMITE_UPLOAD_MB > 0 && mb > LIMITE_UPLOAD_MB;
+  div.innerHTML = '<strong>' + files.length + ' documento(s) encontrado(s) — ' + mb.toFixed(1) + ' MB no total:</strong><br>' +
+    (excedeu ? '<span style="color:#b00020;font-weight:600;">⚠ ' + avisoTamanho() + '</span><br>' : '') +
     files.map(f => f.webkitRelativePath).join('<br>');
 });
 
@@ -187,6 +205,7 @@ function aoEnviar(){
   } else {
     const files = document.getElementById('pasta').files;
     if (!files || files.length === 0){ return true; }
+    if (LIMITE_UPLOAD_MB > 0 && totalMB(files) > LIMITE_UPLOAD_MB){ alert(avisoTamanho()); return false; }
     descricao = files.length + ' arquivo(s)';
   }
   document.getElementById('btn').disabled = true;
@@ -507,7 +526,8 @@ def api_key_error():
 @login_required
 def index():
     return render_template_string(
-        UPLOAD_PAGE, erro=api_key_error(), sharepoint_erro=sp.config_error(), modelos=MODEL_OPTIONS
+        UPLOAD_PAGE, erro=api_key_error(), sharepoint_erro=sp.config_error(), modelos=MODEL_OPTIONS,
+        limite_upload_mb=LIMITE_UPLOAD_MB,
     )
 
 
@@ -525,7 +545,8 @@ def sharepoint_pastas():
 
 def _erro_pagina(mensagem):
     return render_template_string(
-        UPLOAD_PAGE, erro=mensagem, sharepoint_erro=sp.config_error(), modelos=MODEL_OPTIONS
+        UPLOAD_PAGE, erro=mensagem, sharepoint_erro=sp.config_error(), modelos=MODEL_OPTIONS,
+        limite_upload_mb=LIMITE_UPLOAD_MB,
     )
 
 
@@ -581,11 +602,28 @@ def processar():
 
         client = pp.make_client()
 
-        all_results = pp.processar_lotes(client, model, batches)
+        # O agente de fatos roda EM PARALELO com a extração geral (antes vinha
+        # depois e somava o tempo, estourando o limite da função no Vercel).
+        import concurrent.futures
 
-        data, _ = pp.merge_results(all_results)
-        pp.completar_dados_operadora(client, model, files, data)
-        agente_fatos.aplicar_agente_fatos(client, model, files, data)
+        inicio = time.monotonic()
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        fut_fatos = executor.submit(agente_fatos.gerar_fatos, client, model, files, inicio + 150)
+        try:
+            all_results = pp.processar_lotes(client, model, batches)
+            data, _ = pp.merge_results(all_results)
+            pp.completar_dados_operadora(client, model, files, data)
+            try:
+                resultado_fatos, motivo_fatos = fut_fatos.result(
+                    timeout=max(30, 270 - (time.monotonic() - inicio))
+                )
+            except Exception as e:  # noqa: BLE001 - nunca derruba a petição inteira
+                resultado_fatos, motivo_fatos = None, (
+                    f"demorou demais ou falhou ({type(e).__name__}); os fatos vieram da extração geral"
+                )
+        finally:
+            executor.shutdown(wait=False)
+        agente_fatos.aplicar_resultado(data, resultado_fatos, motivo_fatos)
 
         nome_cliente = data.get("cliente_nome_completo") or client_folder_name
         output_path = OUTPUT_DIR / f"Petição Inicial - {nome_cliente}.html"

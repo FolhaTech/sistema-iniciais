@@ -14,6 +14,7 @@ fatos_lista da extração geral.
 """
 
 import re
+import time
 
 _NUMERADO = re.compile(r"^\s*0*(\d{1,3})(?![\d])\s*[-_.)]?\s*\S")
 
@@ -139,7 +140,7 @@ def arquivos_numerados(files):
     return [f for _, _, f in achados]
 
 
-def gerar_fatos(client, model, files):
+def gerar_fatos(client, model, files, prazo=None):
     """Roda o agente. Devolve (resultado, motivo): resultado é o dict do agente
     ({"fatos_lista": [...], ...}) ou None se não há documentos numerados / a
     chamada falhou, e nesse caso motivo explica por quê (aparece na petição)."""
@@ -162,6 +163,8 @@ def gerar_fatos(client, model, files):
 
     melhor, faltando = None, list(nomes)
     for tentativa in (1, 2):
+        if tentativa == 2 and prazo is not None and time.monotonic() > prazo:
+            break  # sem tempo para a 2ª tentativa (limite da função serverless)
         extra = ""
         if tentativa == 2:
             extra = (
@@ -253,6 +256,11 @@ def aplicar_agente_fatos(client, model, files, data):
     """Substitui data["fatos_lista"] pelo resultado do agente (in-place).
     Devolve `data`; as observações do agente vão para observacoes_divergencias."""
     resultado, motivo = gerar_fatos(client, model, files)
+    return aplicar_resultado(data, resultado, motivo)
+
+
+def aplicar_resultado(data, resultado, motivo):
+    """Aplica em `data` o que gerar_fatos devolveu (resultado, motivo)."""
     if not resultado:
         _anotar(data, "[Agente de fatos NÃO aplicado] " + motivo)
         return data

@@ -54,6 +54,28 @@ class _ModeloIndisponivel(Exception):
     pass
 
 
+class _CotaEsgotada(Exception):
+    """Cota (por minuto/dia) do modelo acabou: pula pro próximo e só volta a
+    tentar este depois do prazo informado pelo Google."""
+
+
+# modelo -> instante (time.time()) em que a cota deve voltar. Compartilhado
+# por todas as chamadas do processo: sem isso, TODA chamada gastava uma
+# requisição (e segundos) tentando de novo o modelo já esgotado do dia.
+_COTA_ESGOTADA_ATE = {}
+_COTA_MAX_ESPERA_S = 12 * 3600
+
+
+def _modelo_em_cooldown(modelo):
+    ate = _COTA_ESGOTADA_ATE.get(modelo)
+    if ate is None:
+        return False
+    if time.time() >= ate:
+        _COTA_ESGOTADA_ATE.pop(modelo, None)
+        return False
+    return True
+
+
 def _mensagem_erro(resp):
     try:
         return str((resp.json().get("error") or {}).get("message") or resp.text)[:500]
@@ -143,12 +165,23 @@ class GeminiClient:
         # levanta erro quando TODOS falharam, e o ultimo erro de sobrecarga e o
         # que sobe (o call_batch ainda tem o seu proprio retry em cima).
         ultimo_erro = None
+        esgotou = False
         with self._trava:
             primeiro = self._indice
-        for indice in range(primeiro, len(self._modelos)):
+        candidatos = [i for i in range(primeiro, len(self._modelos)) if not _modelo_em_cooldown(self._modelos[i])]
+        if not candidatos:
+            # todos esgotados: tenta o que volta primeiro (pode já ter voltado)
+            candidatos = sorted(
+                range(primeiro, len(self._modelos)),
+                key=lambda i: _COTA_ESGOTADA_ATE.get(self._modelos[i], 0),
+            )[:1]
+        for indice in candidatos:
             modelo = self._modelos[indice]
             try:
                 return self._chamar(modelo, corpo)
+            except _CotaEsgotada as e:
+                print(f"     [aviso] cota do modelo Gemini {modelo} esgotada ({e}); usando o próximo.")
+                esgotou = True
             except _ModeloIndisponivel as e:
                 print(f"     [aviso] modelo Gemini {modelo} indisponível ({e}); tentando o próximo.")
                 with self._trava:
@@ -161,6 +194,13 @@ class GeminiClient:
                     print(f"     [aviso] modelo Gemini {modelo} sobrecarregado/sem resposta; tentando {self._modelos[indice + 1]}.")
         if ultimo_erro is not None:
             raise ultimo_erro
+        if esgotou:
+            raise anthropic.RateLimitError(
+                "A cota do Gemini acabou em todos os modelos configurados (limite diário do plano gratuito). "
+                "Ative o faturamento no Google AI Studio ou tente de novo mais tarde.",
+                response=httpx.Response(429, request=httpx.Request("POST", BASE_URL)),
+                body=None,
+            )
         raise anthropic.NotFoundError(
             f"Nenhum modelo Gemini disponível ({', '.join(self._modelos)}). "
             "Defina GEMINI_MODEL no .env com um ID válido para a sua chave.",
@@ -200,6 +240,10 @@ class GeminiClient:
                 if tentativa < 3 and espera <= 75:
                     time.sleep(espera + 1)
                     continue
+                # cota por dia / espera longa: não adianta insistir neste modelo
+                if espera > 75 or re.search(r"per ?day|PerDay|Quota exceeded", msg, re.I):
+                    _COTA_ESGOTADA_ATE[modelo] = time.time() + min(max(espera, 300.0), _COTA_MAX_ESPERA_S)
+                    raise _CotaEsgotada("limite diário/por minuto atingido")
                 raise anthropic.RateLimitError(f"Gemini 429: {msg}", response=resp, body=None)
             if resp.status_code >= 500:
                 # 2 tentativas por modelo: se ele continua sobrecarregado, e

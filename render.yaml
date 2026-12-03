@@ -6,13 +6,15 @@ services:
   - type: web
     name: sistema-iniciais
     runtime: docker
-    plan: free # troque para "starter" se enfrentar "cold start" (app dorme
+    plan: starter # (free dorme após 15 min e acorda devagar; starter não) -- antes: free; troque para "starter" se enfrentar "cold start" (app dorme
       # após 15 min sem uso no plano free -- a próxima requisição demora a
       # acordar, o que pode somar com o tempo de processamento e estourar
       # timeout) -- ver DEPLOY.md.
     envVars:
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY
         sync: false
+      - key: REDIS_URL
+        sync: false # opcional: banco dos usuários cadastrados (ver DEPLOY.md)
       - key: APP_USERNAME
         sync: false
       - key: APP_PASSWORD

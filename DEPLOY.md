@@ -129,3 +129,20 @@ O repositório também tem um `Dockerfile` e `render.yaml` funcionais, caso
 prefira uma hospedagem mais parecida com um servidor tradicional (sem os
 limites de tempo de execução do serverless) em vez do Vercel. Peça pra eu
 detalhar esse caminho se decidir usá-lo.
+
+### Passo a passo no Render (recomendado quando o Vercel der timeout)
+
+O Vercel limita cada envio a 4,5 MB e cada processamento a 5 minutos
+(`504 FUNCTION_INVOCATION_TIMEOUT`). No Render não há esses limites (o
+`Dockerfile` usa gunicorn com timeout de 10 minutos).
+
+1. Crie conta em https://render.com (pode entrar com o GitHub).
+2. **New +** → **Blueprint** → escolha o repositório `FolhaTech/sistema-iniciais`.
+   O Render lê o `render.yaml` e propõe o serviço `sistema-iniciais`.
+3. Preencha as variáveis marcadas: `GEMINI_API_KEY`, `APP_USERNAME`,
+   `APP_PASSWORD` (e, se for usar, `REDIS_URL` e as `SHAREPOINT_*`).
+   `SECRET_KEY` é gerada sozinha.
+4. **Apply**. Em alguns minutos o Render mostra a URL pública
+   (`https://sistema-iniciais.onrender.com`).
+5. O plano `free` dorme após 15 minutos sem uso; o `starter` (pago) não.
+

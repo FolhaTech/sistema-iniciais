@@ -36,7 +36,53 @@ MODELOS_PADRAO = "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
 
 
 def _chave():
-    return (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    """Chave salva na tela "Configurações" (prioridade) ou variável de ambiente."""
+    salva = None
+    try:
+        import config_store
+
+        salva = config_store.obter("GEMINI_API_KEY")
+    except Exception:  # noqa: BLE001 - nunca derruba por causa da config
+        salva = None
+    return (salva or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+
+
+def origem_chave():
+    """"tela" (salva em Configurações), "ambiente" (.env/variável) ou None."""
+    try:
+        import config_store
+
+        if config_store.obter("GEMINI_API_KEY"):
+            return "tela"
+    except Exception:  # noqa: BLE001
+        pass
+    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+        return "ambiente"
+    return None
+
+
+def mascarar(chave):
+    chave = (chave or "").strip()
+    return ("•" * 8 + chave[-4:]) if len(chave) > 8 else ("•" * len(chave))
+
+
+def testar_chave(chave):
+    """(ok, mensagem). Consulta a lista de modelos: 200 = chave válida;
+    429 = chave válida mas sem cota agora; 400/401/403 = chave recusada."""
+    chave = (chave or "").strip()
+    if not chave:
+        return False, "Nenhuma chave informada."
+    try:
+        resp = httpx.get(f"{BASE_URL}/models", headers={"x-goog-api-key": chave}, timeout=20.0)
+    except httpx.HTTPError as e:
+        return False, f"Não consegui falar com o Google ({type(e).__name__}). Tente de novo."
+    if resp.status_code == 200:
+        return True, "Chave válida."
+    if resp.status_code == 429:
+        return True, "Chave válida, mas a cota está esgotada no momento (limite do plano)."
+    if resp.status_code in (400, 401, 403):
+        return False, "O Google recusou esta chave (inválida, expirada ou sem permissão)."
+    return False, f"Resposta inesperada do Google (HTTP {resp.status_code})."
 
 
 def configurado():

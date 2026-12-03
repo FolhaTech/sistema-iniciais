@@ -40,7 +40,13 @@ else
 fi
 
 echo "==> Subindo o sistema..."
-docker compose up -d --build
-echo
-echo "Pronto. Abra: http://$(curl -fsS https://api.ipify.org || echo SEU-IP)  (ou o domínio, se configurou)"
+set -a; . ./.env; set +a
+if [ -n "${SITE_ADDRESS:-}" ]; then
+  # com domínio: liga também o Caddy (HTTPS automático; precisa das portas 80/443 livres)
+  docker compose --profile https up -d --build
+  echo "Pronto. Abra: https://$SITE_ADDRESS"
+else
+  docker compose up -d --build
+  echo "Pronto. Abra: http://$(curl -fsS https://api.ipify.org || echo SEU-IP):${APP_PORT:-8090}"
+fi
 echo "Para atualizar depois: cd $DIR && git pull && docker compose up -d --build"

@@ -106,7 +106,8 @@ TOPO = """
   {% if usuario_logado %}
   <nav class="menu">
     <a href="/" class="{{ 'ativo' if request.path == '/' else '' }}">Início</a>
-    {% if eh_admin %}<a href="/usuarios" class="{{ 'ativo' if request.path == '/usuarios' else '' }}">Usuários</a>{% endif %}
+    {% if eh_admin %}<a href="/usuarios" class="{{ 'ativo' if request.path == '/usuarios' else '' }}">Usuários</a>
+    <a href="/configuracoes" class="{{ 'ativo' if request.path == '/configuracoes' else '' }}">Configurações</a>{% endif %}
     <span class="quem">{{ usuario_logado }}</span>
     <a href="/logout">Sair</a>
   </nav>

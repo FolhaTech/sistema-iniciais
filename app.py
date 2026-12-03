@@ -28,6 +28,8 @@ from werkzeug.utils import secure_filename
 import preencher_peticao as pp
 import sharepoint_client as sp
 import agente_fatos
+import config_store
+import gemini_client
 import ui_tema
 import usuarios
 
@@ -514,12 +516,122 @@ def usuarios_page():
 
 
 def api_key_error():
-    if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
+    if not gemini_client.configurado():
         return (
-            "A variável GEMINI_API_KEY não está configurada neste servidor. "
-            "Defina-a no arquivo .env (local) ou nas Environment Variables do Vercel."
+            "A chave do Gemini não está configurada. O administrador pode cadastrá-la "
+            "na tela Configurações (menu do topo) ou na variável GEMINI_API_KEY do servidor."
         )
     return None
+
+
+CONFIG_PAGE = """
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Configurações — Arantes Arimura</title>
+<!--HEAD-->
+</head>
+<body>
+<!--TOPO-->
+<section class="hero">
+  <h1>Configurações</h1>
+  <p>Chave da API do Gemini. Só o administrador vê esta tela.</p>
+</section>
+<main class="painel">
+  {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
+  {% if erro %}<div class="erro">{{ erro }}</div>{% endif %}
+
+  <div class="cartao moldura">
+    <h2 class="titulo">Chave do Gemini</h2>
+    <p class="sub">
+      {% if origem == 'tela' %}Em uso: chave salva nesta tela ({{ mascara }}).
+      {% elif origem == 'ambiente' %}Em uso: chave do servidor (variável de ambiente, {{ mascara }}).
+      {% else %}<strong>Nenhuma chave configurada.</strong>{% endif %}
+      Quando ela expirar ou acabar a cota, cole a nova aqui — vale na hora, sem reiniciar.
+    </p>
+    {% if not armazenamento %}
+      <div class="aviso" style="margin-top:16px;">
+        Este servidor não tem onde guardar a chave (no Vercel o disco é apagado). Conecte um banco Redis
+        (veja DEPLOY.md) ou altere a variável <code>GEMINI_API_KEY</code> no painel do Vercel.
+      </div>
+    {% else %}
+      <form method="post" autocomplete="off">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="acao" value="salvar">
+        <label for="chave">Nova chave</label>
+        <input type="password" id="chave" name="chave" required minlength="20" maxlength="200" autocomplete="off" spellcheck="false">
+        <p class="dica">Pegue em aistudio.google.com/apikey. A chave é testada antes de salvar. Guardada {% if armazenamento == 'banco' %}no banco do servidor{% else %}no arquivo <code>config_local.json</code>, só neste computador{% endif %}.</p>
+        <button type="submit" class="btn btn-azul">Testar e salvar</button>
+      </form>
+    {% endif %}
+  </div>
+
+  <div class="cartao">
+    <h2 class="titulo">Verificar a chave em uso</h2>
+    <form method="post" style="display:inline;">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="acao" value="testar">
+      <button type="submit" class="btn btn-azul">Testar chave atual</button>
+    </form>
+    {% if origem == 'tela' %}
+    <form method="post" style="display:inline;" onsubmit="return confirm('Remover a chave salva nesta tela? O sistema volta a usar a do servidor (se houver).');">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="acao" value="remover">
+      <button type="submit" class="btn">Remover chave salva</button>
+    </form>
+    {% endif %}
+  </div>
+</main>
+</body>
+</html>
+"""
+CONFIG_PAGE = ui_tema.aplicar(CONFIG_PAGE)
+
+
+@app.route("/configuracoes", methods=["GET", "POST"])
+@admin_required
+def configuracoes_page():
+    if request.method == "POST":
+        if not _csrf_ok():
+            abort(400)
+        aviso = {}
+        acao = request.form.get("acao")
+        try:
+            if acao == "salvar":
+                chave = (request.form.get("chave") or "").strip()
+                if len(chave) < 20 or any(c.isspace() for c in chave):
+                    aviso["erro"] = "Chave inválida: cole a chave inteira, sem espaços."
+                else:
+                    ok, texto = gemini_client.testar_chave(chave)
+                    if not ok:
+                        aviso["erro"] = texto + " A chave NÃO foi salva."
+                    else:
+                        config_store.salvar("GEMINI_API_KEY", chave)
+                        aviso["msg"] = "Chave salva e já em uso. " + texto
+            elif acao == "testar":
+                ok, texto = gemini_client.testar_chave(gemini_client._chave())
+                aviso["msg" if ok else "erro"] = "Chave em uso: " + texto
+            elif acao == "remover":
+                config_store.remover("GEMINI_API_KEY")
+                aviso["msg"] = "Chave salva removida."
+            else:
+                abort(400)
+        except config_store.ConfigIndisponivel as e:
+            aviso["erro"] = str(e)
+        session["aviso_config"] = aviso
+        return redirect(url_for("configuracoes_page"))
+
+    aviso = session.pop("aviso_config", None) or {}
+    return render_template_string(
+        CONFIG_PAGE,
+        msg=aviso.get("msg"),
+        erro=aviso.get("erro"),
+        csrf=_csrf_token(),
+        armazenamento=config_store.nome_backend(),
+        origem=gemini_client.origem_chave(),
+        mascara=gemini_client.mascarar(gemini_client._chave()),
+    )
 
 
 @app.route("/")

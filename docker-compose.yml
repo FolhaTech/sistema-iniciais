@@ -1,7 +1,10 @@
 # Sistema Iniciais em uma VPS (Docker). Veja deploy/instalar_vps.sh e DEPLOY.md.
-# app   = o sistema (gunicorn, timeout de 10 min por processamento)
-# redis = guarda os usuários cadastrados na tela "Usuários"
-# caddy = porta 80/443 e HTTPS automático (se SITE_ADDRESS for um domínio)
+# app   = o sistema (gunicorn, timeout de 10 min por processamento), publicado
+#         na porta APP_PORT (padrão 8090) -- acesso http://IP:8090
+# redis = guarda os usuários cadastrados e a chave do Gemini salva na tela
+# caddy = OPCIONAL (perfil "https"): usa as portas 80/443 e HTTPS automático com
+#         domínio. Só ligue se essas portas estiverem livres:
+#         docker compose --profile https up -d
 services:
   app:
     build: .
@@ -13,8 +16,8 @@ services:
       APP_ENV: "${APP_ENV:-production}"
     depends_on:
       - redis
-    expose:
-      - "8000"
+    ports:
+      - "${APP_PORT:-8090}:8000"
 
   redis:
     image: redis:7-alpine
@@ -25,10 +28,11 @@ services:
 
   caddy:
     image: caddy:2
+    profiles: ["https"]
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     environment:
       SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
     volumes:

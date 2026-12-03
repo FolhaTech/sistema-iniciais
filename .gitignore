@@ -2,6 +2,8 @@
 .env
 # Usuários cadastrados na tela "Usuários" quando roda local (só hashes de senha)
 usuarios.json
+config_local.json
+config_local.tmp
 usuarios.tmp
 
 # Dados reais de clientes -- NUNCA versionar (petições geradas, uploads

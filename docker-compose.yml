@@ -1,0 +1,44 @@
+# Sistema Iniciais em uma VPS (Docker). Veja deploy/instalar_vps.sh e DEPLOY.md.
+# app   = o sistema (gunicorn, timeout de 10 min por processamento)
+# redis = guarda os usuários cadastrados na tela "Usuários"
+# caddy = porta 80/443 e HTTPS automático (se SITE_ADDRESS for um domínio)
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "8000"
+      REDIS_URL: "redis://redis:6379"
+      APP_ENV: "${APP_ENV:-production}"
+    depends_on:
+      - redis
+    expose:
+      - "8000"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  redis_data:
+  caddy_data:
+  caddy_config:

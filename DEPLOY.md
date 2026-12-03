@@ -146,3 +146,18 @@ O Vercel limita cada envio a 4,5 MB e cada processamento a 5 minutos
    (`https://sistema-iniciais.onrender.com`).
 5. O plano `free` dorme após 15 minutos sem uso; o `starter` (pago) não.
 
+
+## Alternativa: VPS (Docker) — sem limite de tempo nem de tamanho
+
+O repositório traz `docker-compose.yml` (sistema + Redis + Caddy) e o script
+`deploy/instalar_vps.sh`. Numa VPS Ubuntu/Debian, como `root`:
+
+```
+curl -fsSL https://raw.githubusercontent.com/FolhaTech/sistema-iniciais/master/deploy/instalar_vps.sh | bash
+```
+
+O script instala o Docker, baixa o sistema em `/opt/sistema-iniciais`, pergunta
+a chave do Gemini, o login do administrador e o domínio (opcional), e sobe tudo.
+Com domínio apontado para o IP da VPS, o HTTPS é automático; sem domínio, o
+acesso é por `http://IP-DA-VPS`. Para atualizar: `cd /opt/sistema-iniciais &&
+git pull && docker compose up -d --build`.

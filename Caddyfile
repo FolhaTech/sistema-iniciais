@@ -1,0 +1,12 @@
+# SITE_ADDRESS vem do .env: um domínio (ex: peticoes.seudominio.com.br) liga o
+# HTTPS automático; ":80" (padrão) serve só por HTTP, pelo IP da VPS.
+{$SITE_ADDRESS::80} {
+	request_body {
+		max_size 200MB
+	}
+	reverse_proxy app:8000 {
+		transport http {
+			response_header_timeout 15m
+		}
+	}
+}

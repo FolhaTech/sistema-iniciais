@@ -42,6 +42,9 @@ app = Flask(__name__)
 # pratico incomodo (todo mundo deslogado a cada deploy/reinicio), nunca uma
 # falha de seguranca silenciosa.
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+# O Werkzeug recusa (413) envio com mais de 1000 "partes" -- cada arquivo da
+# pasta do cliente é uma parte, e pasta com muitas fotos passava disso.
+app.config["MAX_FORM_PARTS"] = 20000
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("APP_ENV") == "production"

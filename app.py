@@ -15,6 +15,8 @@ Requer a variável de ambiente ANTHROPIC_API_KEY (veja COMO_USAR.txt).
 import datetime
 import functools
 import hmac
+import re
+import unicodedata
 import os
 import secrets
 import shutil
@@ -131,7 +133,8 @@ UPLOAD_PAGE = """
 </div>
 </main>
 <script>
-const EXT_OK = ['.pdf', '.png', '.jpg', '.jpeg', '.xlsx', '.docx'];
+const EXT_OK = {{ formatos|tojson }};
+function ehLegivel(f){ return EXT_OK.some(ext => f.name.toLowerCase().endsWith(ext)); }
 // Limite de envio da hospedagem (Vercel recusa corpo > 4,5 MB com erro 413). 0 = sem limite.
 const LIMITE_UPLOAD_MB = {{ limite_upload_mb }};
 function totalMB(lista){
@@ -143,17 +146,27 @@ function avisoTamanho(){
     '(sem limite de tamanho) ou retire da pasta os arquivos que não são necessários e tente de novo.';
 }
 document.getElementById('pasta').addEventListener('change', function(e){
-  const files = Array.from(e.target.files).filter(f => EXT_OK.some(ext => f.name.toLowerCase().endsWith(ext)));
+  const todos = Array.from(e.target.files);
+  const files = todos.filter(ehLegivel);
+  const ignorados = todos.filter(f => !ehLegivel(f));
   const div = document.getElementById('lista');
+  if (todos.length === 0){
+    div.innerHTML = '<em>Nenhum arquivo selecionado.</em>';
+    return;
+  }
   if (files.length === 0){
-    div.innerHTML = '<em>Nenhum PDF/PNG/JPG/XLSX/DOCX encontrado nessa pasta.</em>';
+    div.innerHTML = '<em>' + todos.length + ' arquivo(s) na pasta, mas nenhum num formato que o sistema leia (' +
+      Array.from(new Set(todos.map(f => (f.name.split('.').pop() || '?').toLowerCase()))).join(', ') +
+      '). Formatos lidos: ' + EXT_OK.join(', ') + '.</em>';
     return;
   }
   const mb = totalMB(e.target.files);
   const excedeu = LIMITE_UPLOAD_MB > 0 && mb > LIMITE_UPLOAD_MB;
   div.innerHTML = '<strong>' + files.length + ' documento(s) encontrado(s) — ' + mb.toFixed(1) + ' MB no total:</strong><br>' +
     (excedeu ? '<span style="color:#b00020;font-weight:600;">⚠ ' + avisoTamanho() + '</span><br>' : '') +
-    files.map(f => f.webkitRelativePath).join('<br>');
+    files.map(f => f.webkitRelativePath).join('<br>') +
+    (ignorados.length ? '<br><em style="color:#8a6d00;">' + ignorados.length + ' arquivo(s) ignorado(s) por formato não suportado: ' +
+      ignorados.map(f => f.webkitRelativePath).join(', ') + '</em>' : '');
 });
 
 function origemAtual(){
@@ -390,6 +403,43 @@ def admin_required(view):
             abort(403)
         return view(*args, **kwargs)
     return wrapped
+
+
+_LIXO_DE_PASTA = {"thumbs.db", "desktop.ini", ".ds_store"}
+
+
+def _nome_seguro(parte):
+    """Nome de arquivo/pasta seguro para gravar no servidor SEM perder a
+    extensão (secure_filename apaga letras não-ASCII e, num nome só com
+    acento/ideograma, levava junto o ".pdf")."""
+    parte = (parte or "").strip()
+    stem, ext = os.path.splitext(parte)
+    ascii_ = lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode("ascii")
+    stem = re.sub(r"[^A-Za-z0-9._()\-]+", "_", ascii_(stem)).strip("._") or "arquivo"
+    ext = re.sub(r"[^A-Za-z0-9.]", "", ascii_(ext))
+    return (stem[:120] + ext[:12]) if ext != "." else stem[:120]
+
+
+def _resumo_formatos(nomes):
+    """"12 .pdf, 2 .doc" -- o que chegou na pasta, por extensão."""
+    contagem = {}
+    for n in nomes:
+        e = os.path.splitext(n)[1].lower() or "(sem extensão)"
+        contagem[e] = contagem.get(e, 0) + 1
+    return ", ".join(f"{q} {e}" for e, q in sorted(contagem.items(), key=lambda t: -t[1]))
+
+
+def _explicar_sem_documentos(recebidos):
+    """Mensagem de "nenhum documento" que diz o que foi recebido e por que
+    nada serviu (em vez do aviso genérico de antes)."""
+    if not recebidos:
+        return "O servidor não recebeu nenhum arquivo. Selecione a pasta do cliente de novo."
+    msg = f"Recebi {len(recebidos)} arquivo(s) ({_resumo_formatos(recebidos)}), mas nenhum num formato que o sistema leia."
+    avisos = {pp.FORMATOS_SEM_SUPORTE[e] for e in (os.path.splitext(n)[1].lower() for n in recebidos) if e in pp.FORMATOS_SEM_SUPORTE}
+    if avisos:
+        msg += " Converta antes: " + "; ".join(sorted(avisos)) + "."
+    msg += " Formatos lidos: " + ", ".join(sorted(pp.FORMATOS_LEGIVEIS)) + "."
+    return msg
 
 
 def _destino_seguro(destino):
@@ -640,6 +690,7 @@ def index():
     return render_template_string(
         UPLOAD_PAGE, erro=api_key_error(), sharepoint_erro=sp.config_error(), modelos=MODEL_OPTIONS,
         limite_upload_mb=LIMITE_UPLOAD_MB,
+        formatos=sorted(pp.FORMATOS_LEGIVEIS),
     )
 
 
@@ -658,7 +709,7 @@ def sharepoint_pastas():
 def _erro_pagina(mensagem):
     return render_template_string(
         UPLOAD_PAGE, erro=mensagem, sharepoint_erro=sp.config_error(), modelos=MODEL_OPTIONS,
-        limite_upload_mb=LIMITE_UPLOAD_MB,
+        limite_upload_mb=LIMITE_UPLOAD_MB, formatos=sorted(pp.FORMATOS_LEGIVEIS),
     )
 
 
@@ -690,26 +741,29 @@ def processar():
                 return _erro_pagina("Nenhum arquivo recebido — selecione a pasta do cliente.")
 
             saved_files = []
+            recebidos = []
             for f in uploaded:
                 rel_path = f.filename.replace("\\", "/")
-                parts = [secure_filename(p) or "arquivo" for p in rel_path.split("/") if p]
-                if not parts:
+                nomes = [p for p in rel_path.split("/") if p and p not in (".", "..")]
+                if not nomes:
                     continue
-                if len(rel_path.split("/")) > 0 and "/" in rel_path:
+                recebidos.append(nomes[-1])
+                if nomes[-1].lower() in _LIXO_DE_PASTA or nomes[-1].startswith("~$"):
+                    continue  # lixo do Windows/Office, nunca é documento
+                parts = [_nome_seguro(p) for p in nomes]
+                if len(rel_path.split("/")) > 1:
                     client_folder_name = rel_path.split("/")[0] or client_folder_name
                 dest = session_dir.joinpath(*parts)
-                if dest.suffix.lower() not in pp.SUPPORTED_EXT and dest.suffix.lower() not in pp.UPLOAD_EXTRA_EXT:
-                    continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 f.save(dest)
                 saved_files.append(dest)
 
             if not saved_files:
-                return _erro_pagina("Nenhum PDF/PNG/JPG/XLSX/DOCX encontrado nos arquivos enviados.")
+                return _erro_pagina(_explicar_sem_documentos(recebidos))
 
         files = pp.find_documents(session_dir)
         if not files:
-            return _erro_pagina("Nenhum PDF/PNG/JPG/XLSX/DOCX encontrado na pasta do cliente.")
+            return _erro_pagina(_explicar_sem_documentos([p.name for p in session_dir.rglob("*") if p.is_file()]))
         batches = pp.make_batches(files)
 
         client = pp.make_client()

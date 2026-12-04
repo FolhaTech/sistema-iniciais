@@ -134,9 +134,35 @@ SUPPORTED_EXT = {
 # sharepoint_client.download_client_folder) -- quem decide o que de fato e
 # lido e find_documents(), abaixo.
 UPLOAD_EXTRA_EXT = {".xlsx", ".docx"}
+
+# Imagens em OUTROS formatos (WhatsApp/celular/scanner): convertidas pra JPG/PNG
+# antes de ir pra IA (ver _converter_imagens). HEIC/HEIF só funciona com o
+# pacote pillow-heif instalado (está no requirements.txt).
+IMAGEM_EXTRA_EXT = {".webp", ".gif", ".bmp", ".tif", ".tiff", ".jfif", ".jpe", ".heic", ".heif", ".avif"}
+# Documentos de TEXTO em outros formatos: o texto é extraído (ver
+# _texto_de_arquivo) e vai pra IA como texto, igual ao Word.
+TEXTO_EXTRA_EXT = {".txt", ".csv", ".md", ".log", ".rtf", ".html", ".htm", ".eml", ".odt", ".pptx"}
+# Tudo que o sistema consegue ler (PDF, imagens, planilha, Word e os acima).
+FORMATOS_LEGIVEIS = (
+    set(SUPPORTED_EXT) | UPLOAD_EXTRA_EXT | IMAGEM_EXTRA_EXT | TEXTO_EXTRA_EXT
+)
+# Formatos que NÃO dá pra ler automaticamente: o aviso na tela manda converter.
+FORMATOS_SEM_SUPORTE = {
+    ".doc": "Word antigo (.doc): salve como .docx ou PDF",
+    ".xls": "Excel antigo (.xls): salve como .xlsx ou PDF",
+    ".ppt": "PowerPoint antigo (.ppt): salve como PDF",
+    ".msg": "e-mail do Outlook (.msg): salve como PDF ou .eml",
+    ".pages": "Pages: exporte para PDF",
+    ".numbers": "Numbers: exporte para PDF",
+    ".zip": "arquivo compactado (.zip): descompacte a pasta antes de enviar",
+    ".rar": "arquivo compactado (.rar): descompacte a pasta antes de enviar",
+    ".7z": "arquivo compactado (.7z): descompacte a pasta antes de enviar",
+}
 # .doc (formato binario antigo do Word) NAO e suportado -- so .docx (Open
 # XML); python-docx nao le .doc.
 WORD_EXT = {".docx"}
+# Qualquer arquivo cujo conteúdo entra na IA como TEXTO (Word + TEXTO_EXTRA_EXT).
+TEXTO_EXT = WORD_EXT | TEXTO_EXTRA_EXT
 
 MUNICIPIOS_SP_PATH = SCRIPT_DIR / "municipios_sp_tjsp.csv"
 
@@ -1131,9 +1157,107 @@ def _converter_planilhas_para_imagem(folder: Path):
             pass
 
 
+def _converter_imagens(folder: Path):
+    """Converte imagens em formatos que a IA não aceita (webp, gif, bmp, tiff,
+    heic, jfif...) numa imagem .jpg irmã (mesmo nome). Nunca lança exceção:
+    se uma imagem não puder ser convertida, ela só fica de fora."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return
+    try:
+        import pillow_heif  # opcional
+
+        pillow_heif.register_heif_opener()
+    except Exception:  # noqa: BLE001
+        pass
+    for caminho in list(folder.rglob("*")):
+        if not caminho.is_file() or caminho.suffix.lower() not in IMAGEM_EXTRA_EXT:
+            continue
+        destino = caminho.with_suffix(".jpg")
+        n = 1
+        while destino.exists():
+            destino = caminho.with_name(f"{caminho.stem}_conv{n}.jpg")
+            n += 1
+        try:
+            with Image.open(caminho) as img:
+                img.seek(0)
+                rgb = img.convert("RGB")
+                rgb.save(destino, "JPEG", quality=90)
+        except Exception as e:  # noqa: BLE001
+            print(f"     [aviso] não consegui converter {caminho.name} ({type(e).__name__})")
+
+
+def _decodificar_texto(dados: bytes):
+    for codificacao in ("utf-8-sig", "utf-16", "cp1252", "latin-1"):
+        try:
+            return dados.decode(codificacao)
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+    return dados.decode("utf-8", errors="replace")
+
+
+def _texto_de_arquivo(path: Path):
+    """Texto de um documento não-PDF/não-imagem (docx, txt, csv, md, rtf, html,
+    eml, odt, pptx). Devolve None se não conseguir (nunca lança exceção)."""
+    sufixo = path.suffix.lower()
+    try:
+        if sufixo in WORD_EXT:
+            return _docx_como_markdown(path)
+        dados = path.read_bytes()
+        if sufixo in (".txt", ".csv", ".md", ".log"):
+            texto = _decodificar_texto(dados)
+        elif sufixo in (".html", ".htm"):
+            texto = BeautifulSoup(_decodificar_texto(dados), "html.parser").get_text("\n")
+        elif sufixo == ".rtf":
+            bruto = _decodificar_texto(dados)
+            bruto = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]).decode("cp1252", "replace"), bruto)
+            bruto = re.sub(r"\\[a-zA-Z]+-?\d* ?", " ", bruto)
+            texto = re.sub(r"[{}]", "", bruto)
+        elif sufixo == ".eml":
+            import email
+            from email import policy
+
+            msg = email.message_from_bytes(dados, policy=policy.default)
+            cab = [f"{c}: {msg.get(c)}" for c in ("From", "To", "Cc", "Date", "Subject") if msg.get(c)]
+            corpo = msg.get_body(preferencelist=("plain", "html"))
+            conteudo = corpo.get_content() if corpo is not None else ""
+            if corpo is not None and corpo.get_content_type() == "text/html":
+                conteudo = BeautifulSoup(conteudo, "html.parser").get_text("\n")
+            texto = "\n".join(cab) + "\n\n" + conteudo
+        elif sufixo in (".odt", ".pptx"):
+            import zipfile
+
+            with zipfile.ZipFile(io.BytesIO(dados)) as z:
+                if sufixo == ".odt":
+                    xml = z.read("content.xml").decode("utf-8", "replace")
+                    texto = re.sub(r"<[^>]+>", " ", re.sub(r"</text:p>|</text:h>", "\n", xml))
+                else:
+                    slides = sorted(
+                        (n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                        key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)),
+                    )
+                    partes = []
+                    for n in slides:
+                        xml = z.read(n).decode("utf-8", "replace")
+                        partes.append(" ".join(re.findall(r"<a:t>([^<]*)</a:t>", xml)))
+                    texto = "\n\n".join(partes)
+            import html as _html
+
+            texto = _html.unescape(texto)
+        else:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    texto = re.sub(r"[ \t]+", " ", texto or "")
+    texto = re.sub(r"\n\s*\n\s*\n+", "\n\n", texto).strip()
+    return texto or None
+
+
 def find_documents(folder: Path):
     _converter_planilhas_para_imagem(folder)
-    extensoes_aceitas = SUPPORTED_EXT.keys() | WORD_EXT
+    _converter_imagens(folder)
+    extensoes_aceitas = SUPPORTED_EXT.keys() | TEXTO_EXT
     files = sorted(
         p for p in folder.rglob("*")
         if p.is_file() and p.suffix.lower() in extensoes_aceitas and not _e_saida_anterior(p)
@@ -1405,11 +1529,12 @@ def _pdf_paginas_como_jpeg_b64(path: Path):
 def build_content_blocks(files):
     blocks = []
     for f in files:
-        if f.suffix.lower() in WORD_EXT:
-            texto = _docx_como_markdown(f)
+        if f.suffix.lower() in TEXTO_EXT:
+            texto = _texto_de_arquivo(f)
+            tipo = "Word" if f.suffix.lower() in WORD_EXT else f.suffix.lower().lstrip(".").upper()
             blocks.append({
                 "type": "text",
-                "text": f"Arquivo: {f.name} (Word, convertido para texto)\n\n{texto or '[documento vazio ou ilegível]'}",
+                "text": f"Arquivo: {f.name} ({tipo}, convertido para texto)\n\n{texto or '[documento vazio ou ilegível]'}",
             })
             continue
         media_type = SUPPORTED_EXT[f.suffix.lower()]
@@ -1574,8 +1699,8 @@ def _ler_arquivo_json(f, pergunta, rotulo):
     errada SOBEM como excecao -- afetariam todos os arquivos, e uma peticao
     vazia sem aviso na tela seria pior que um erro claro."""
     try:
-        if f.suffix.lower() in WORD_EXT:
-            conteudo = _texto_como_pdf_bytes(_docx_como_markdown(f) or "")
+        if f.suffix.lower() in TEXTO_EXT:
+            conteudo = _texto_como_pdf_bytes(_texto_de_arquivo(f) or "")
             nome = f.stem + ".pdf"
         else:
             conteudo, nome = f.read_bytes(), f.name

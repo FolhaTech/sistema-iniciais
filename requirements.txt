@@ -14,3 +14,4 @@ python-docx
 gunicorn
 httpx
 redis
+pillow-heif

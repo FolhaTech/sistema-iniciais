@@ -31,7 +31,8 @@ if [ ! -f .env ]; then
     echo "APP_USERNAME=$APP_USERNAME"
     echo "APP_PASSWORD=$APP_PASSWORD"
     echo "SECRET_KEY=$SECRET_KEY"
-    echo "APP_ENV=production"
+    # cookie "Secure" só funciona em HTTPS: sem domínio (acesso por http://IP) o login nunca "pega"
+    if [ -n "$SITE_ADDRESS" ]; then echo "APP_ENV=production"; else echo "APP_ENV=http"; fi
     [ -n "$SITE_ADDRESS" ] && echo "SITE_ADDRESS=$SITE_ADDRESS"
   } > .env
   echo ".env criado."

@@ -13,7 +13,7 @@ services:
     environment:
       PORT: "8000"
       REDIS_URL: "redis://redis:6379"
-      APP_ENV: "${APP_ENV:-production}"
+      APP_ENV: "${APP_ENV:-http}"
     depends_on:
       - redis
     ports:

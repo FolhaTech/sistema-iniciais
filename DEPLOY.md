@@ -161,3 +161,18 @@ a chave do Gemini, o login do administrador e o domínio (opcional), e sobe tudo
 Com domínio apontado para o IP da VPS, o HTTPS é automático; sem domínio, o
 acesso é por `http://IP-DA-VPS`. Para atualizar: `cd /opt/sistema-iniciais &&
 git pull && docker compose up -d --build`.
+
+### Atualização automática da VPS
+
+Depois de instalar uma vez, a VPS se atualiza sozinha (de 5 em 5 minutos confere
+o GitHub e, se há versão nova, baixa, reconstrói e testa; se a nova versão não
+subir, volta para a anterior). Instalação, uma única vez, como `root` na VPS:
+
+```
+cd /opt/sistema-iniciais && git pull && chmod +x deploy/auto_atualizar.sh
+(crontab -l 2>/dev/null | grep -v auto_atualizar; echo '*/5 * * * * /opt/sistema-iniciais/deploy/auto_atualizar.sh') | crontab -
+```
+
+O histórico fica em `/var/log/sistema-iniciais-update.log`
+(`tail -20 /var/log/sistema-iniciais-update.log`). Atenção: tudo que for para o
+`master` do GitHub entra em produção em até 5 minutos.

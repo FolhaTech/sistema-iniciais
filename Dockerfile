@@ -20,4 +20,4 @@ COPY . .
 RUN mkdir -p _uploads "Peticoes Geradas"
 
 EXPOSE 8000
-CMD ["sh", "-c", "gunicorn app:app --bind 0.0.0.0:${PORT:-8000} --workers 2 --timeout 600"]
+CMD ["sh", "-c", "gunicorn app:app --bind 0.0.0.0:${PORT:-8000} --workers 2 --timeout 600 --access-logfile - --error-logfile -"]

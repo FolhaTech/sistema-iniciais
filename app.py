@@ -716,9 +716,12 @@ def _erro_pagina(mensagem):
     )
 
 
-@app.route("/processar", methods=["POST"])
+@app.route("/processar", methods=["GET", "POST"])
 @login_required
 def processar():
+    if request.method == "GET":
+        # recarregar a página / abrir o endereço direto dava "Method Not Allowed"
+        return redirect(url_for("index"))
     erro = api_key_error()
     if erro:
         return _erro_pagina(erro)
@@ -817,9 +820,12 @@ def processar():
         shutil.rmtree(session_dir, ignore_errors=True)
 
 
-@app.route("/gerar-pdf", methods=["POST"])
+@app.route("/gerar-pdf", methods=["GET", "POST"])
 @login_required
 def gerar_pdf():
+    if request.method == "GET":
+        # recarregar a página / abrir o endereço direto dava "Method Not Allowed"
+        return redirect(url_for("index"))
     html_content = request.get_data(as_text=True)
     if not html_content or "<html" not in html_content.lower():
         abort(400, "HTML da petição não recebido.")
@@ -834,9 +840,12 @@ def gerar_pdf():
     )
 
 
-@app.route("/gerar-docx", methods=["POST"])
+@app.route("/gerar-docx", methods=["GET", "POST"])
 @login_required
 def gerar_docx():
+    if request.method == "GET":
+        # recarregar a página / abrir o endereço direto dava "Method Not Allowed"
+        return redirect(url_for("index"))
     html_content = request.get_data(as_text=True)
     if not html_content or "<html" not in html_content.lower():
         abort(400, "HTML da petição não recebido.")

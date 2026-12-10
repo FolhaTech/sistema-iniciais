@@ -372,6 +372,18 @@ def _eh_admin():
     return bool(session.get("autenticado")) and (session.get("admin") is True or "usuario" not in session)
 
 
+@app.route("/robots.txt")
+def robots_txt():
+    # sistema interno: buscadores (Bing/Google) não devem indexar nada
+    return Response("User-agent: *\nDisallow: /\n", mimetype="text/plain")
+
+
+@app.after_request
+def _nao_indexar(resp):
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    return resp
+
+
 @app.context_processor
 def _contexto_tema():
     if not session.get("autenticado"):

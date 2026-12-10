@@ -969,7 +969,7 @@ async function gerarPdfComRodape(){
   try{
     var html = await htmlParaEnvio();
     var tamanhoBytes = htmlParaBytes(html);
-    if(tamanhoBytes > LIMITE_ENVIO_BYTES){
+    if(LIMITE_ENVIO_BYTES > 0 && tamanhoBytes > LIMITE_ENVIO_BYTES){
       throw new Error('A petição ficou grande demais para enviar (' + Math.round(tamanhoBytes / 1048576) + ' MB). Remova algumas imagens (botão × sobre a foto) e tente de novo.');
     }
     var resp = await fetch('/gerar-pdf', {
@@ -1005,7 +1005,7 @@ async function gerarWord(){
   try{
     var html = await htmlParaEnvio();
     var tamanhoBytes = htmlParaBytes(html);
-    if(tamanhoBytes > LIMITE_ENVIO_BYTES){
+    if(LIMITE_ENVIO_BYTES > 0 && tamanhoBytes > LIMITE_ENVIO_BYTES){
       throw new Error('A petição ficou grande demais para enviar (' + Math.round(tamanhoBytes / 1048576) + ' MB). Remova algumas imagens (botão × sobre a foto) e tente de novo.');
     }
     var resp = await fetch('/gerar-docx', {

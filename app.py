@@ -801,6 +801,14 @@ def processar():
         pp.fill_template(pp.DEFAULT_TEMPLATE, output_path, data, files=files)
 
         html_content = output_path.read_text(encoding="utf-8")
+        if not LIMITE_UPLOAD_MB:
+            # Fora do Vercel (VPS/local) não há o teto de 4,5 MB por envio: sem o
+            # limite de 3,5 MB no navegador e com imagens maiores (mais nítidas).
+            html_content = (
+                html_content.replace("var LIMITE_ENVIO_BYTES = 3500000;", "var LIMITE_ENVIO_BYTES = 0;")
+                .replace("var ALVO_IMAGEM_BYTES = 350000;", "var ALVO_IMAGEM_BYTES = 1200000;")
+                .replace("var LIMITE_REDUZIR_BYTES = 150000;", "var LIMITE_REDUZIR_BYTES = 600000;")
+            )
         return Response(html_content, mimetype="text/html")
 
     except Exception as e:
